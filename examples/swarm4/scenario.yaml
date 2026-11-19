@@ -1,0 +1,62 @@
+# Four vehicles (Pi + BL-M8812EU2) around one Rocket M5 ground node, all on channel 165, 30-60 m out.
+# Each vehicle is its own wfb-server with its own radio, so contention and collisions are between
+# independent transmitters (unlike the single-radio bench test in the lab notes §6.9).
+# Keys: for n in 1 2 3 4: wfbsim keygen examples/swarm4/keys/uav$n
+
+seed: 1
+report_interval_s: 5
+
+nodes:
+  - name: rocket1
+    radio: ar9280_rocket_m5
+    channel: 165
+    antenna_gain_dbi: 10
+    position: {static: {lat: 36.530440, lon: -83.216383, alt_m: 400}}
+  - name: uav1_radio
+    radio: rtl8812eu
+    channel: 165
+    antenna_gain_dbi: 2
+    position: {static: {lat: 36.530710, lon: -83.216383, alt_m: 430}}
+  - name: uav2_radio
+    radio: rtl8812eu
+    channel: 165
+    antenna_gain_dbi: 2
+    position: {static: {lat: 36.530440, lon: -83.215716, alt_m: 430}}
+  - name: uav3_radio
+    radio: rtl8812eu
+    channel: 165
+    antenna_gain_dbi: 2
+    position: {static: {lat: 36.529900, lon: -83.216383, alt_m: 430}}
+  - name: uav4_radio
+    radio: rtl8812eu
+    channel: 165
+    antenna_gain_dbi: 2
+    position: {static: {lat: 36.530440, lon: -83.217050, alt_m: 430}}
+
+stations:
+  - name: gs
+    config: stations/gs.cfg
+    profiles: [gs_uav1, gs_uav2, gs_uav3, gs_uav4]
+    nodes: [rocket1]
+    keys: {gs_uav1.key: keys/uav1/gs.key, gs_uav2.key: keys/uav2/gs.key,
+           gs_uav3.key: keys/uav3/gs.key, gs_uav4.key: keys/uav4/gs.key}
+  - name: uav1
+    config: stations/uav1.cfg
+    profiles: [drone_sim]
+    nodes: [uav1_radio]
+    keys: {drone.key: keys/uav1/drone.key}
+  - name: uav2
+    config: stations/uav2.cfg
+    profiles: [drone_sim]
+    nodes: [uav2_radio]
+    keys: {drone.key: keys/uav2/drone.key}
+  - name: uav3
+    config: stations/uav3.cfg
+    profiles: [drone_sim]
+    nodes: [uav3_radio]
+    keys: {drone.key: keys/uav3/drone.key}
+  - name: uav4
+    config: stations/uav4.cfg
+    profiles: [drone_sim]
+    nodes: [uav4_radio]
+    keys: {drone.key: keys/uav4/drone.key}

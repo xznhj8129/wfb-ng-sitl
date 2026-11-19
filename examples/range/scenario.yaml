@@ -1,0 +1,38 @@
+# Range: the bench vehicle flies straight north away from the Rocket at 150 m/s, 0 -> 9 km in 60 s,
+# then holds. Reuses the bench station configs and keys (`wfbsim keygen examples/bench/keys`).
+# Free-space link budget with these profiles: 19 dBm + 2 dBi + 10 dBi vs the Rocket's ~-92 dBm
+# MCS1 sensitivity puts the 10 % PER point near 5.8 km.
+
+seed: 1
+report_interval_s: 5
+
+nodes:
+  - name: rocket1
+    radio: ar9280_rocket_m5
+    channel: 165
+    antenna_gain_dbi: 10
+    position: {static: {lat: 36.530440, lon: -83.216383, alt_m: 400}}
+
+  - name: uav1_radio
+    radio: rtl8812eu
+    channel: 165
+    antenna_gain_dbi: 2
+    position:
+      waypoints:
+        end: hold
+        points:
+          - {t_s: 0,  lat: 36.530530, lon: -83.216383, alt_m: 520}
+          - {t_s: 60, lat: 36.611490, lon: -83.216383, alt_m: 520}    # ~9 km north
+
+stations:
+  - name: gs
+    config: ../bench/stations/gs.cfg
+    profiles: [gs_sim]
+    nodes: [rocket1]
+    keys: {gs.key: ../bench/keys/gs.key}
+
+  - name: uav1
+    config: ../bench/stations/uav1.cfg
+    profiles: [drone_sim]
+    nodes: [uav1_radio]
+    keys: {drone.key: ../bench/keys/drone.key}

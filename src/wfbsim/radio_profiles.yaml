@@ -1,0 +1,51 @@
+# Built-in radio profiles. A scenario may add its own under `radio_profiles:` (same fields).
+#
+# sensitivity_dbm: receive level at 10 % PER for `sensitivity_ref_bytes`-byte frames, per MCS of ONE
+# spatial stream, 20 MHz (index = MCS 0..9). Each additional spatial stream costs `stream_penalty_db`.
+# noise_floor_dbm is for 20 MHz; wider/narrower channels scale it by 10*log10(width/20).
+#
+# These numbers are APPROXIMATIONS (typical 802.11n/ac receiver figures), not measurements or
+# verified datasheet values. Calibrate them with a walk test: received signal and loss against
+# distance with the real radios.
+
+ar9280_rocket_m5:
+  description: Ubiquiti Rocket M5 (Atheros AR9280, 802.11n, 2 chains). Cannot decode LDPC or VHT.
+  rx_chains: 2
+  max_nss: 2
+  max_bandwidth_mhz: 40
+  ldpc_rx: false
+  vht_rx: false
+  tx_power_dbm: 22            # what `iw dev wlan0 info` reported on ROCKET4 (region BO)
+  noise_floor_dbm: -95
+  sensitivity_dbm: [-94, -92, -89, -86, -83, -79, -77, -75]
+  sensitivity_ref_bytes: 1000
+  stream_penalty_db: 3.0
+  per_width_db: 1.0
+
+rtl8812eu:
+  description: RTL8812EU module (e.g. LB-LINK BL-M8812EU2), 802.11ac, 2 chains.
+  rx_chains: 2
+  max_nss: 2
+  max_bandwidth_mhz: 80
+  ldpc_rx: true
+  vht_rx: true
+  tx_power_dbm: 19            # what `iw dev wlan1 info` reported on the Testbed B Pi at driver default
+  noise_floor_dbm: -95
+  sensitivity_dbm: [-92, -90, -88, -85, -82, -78, -76, -74, -70, -68]
+  sensitivity_ref_bytes: 1000
+  stream_penalty_db: 3.0
+  per_width_db: 1.0
+
+rtl8812au:
+  description: RTL8812AU adapter (e.g. AC56, AWUS036ACH), 802.11ac, 2 chains.
+  rx_chains: 2
+  max_nss: 2
+  max_bandwidth_mhz: 80
+  ldpc_rx: true
+  vht_rx: true
+  tx_power_dbm: 20
+  noise_floor_dbm: -95
+  sensitivity_dbm: [-92, -90, -88, -85, -82, -78, -76, -74, -70, -68]
+  sensitivity_ref_bytes: 1000
+  stream_penalty_db: 3.0
+  per_width_db: 1.0

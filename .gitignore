@@ -1,0 +1,17 @@
+.venv/
+build/
+runs/
+examples/*/keys/
+__pycache__/
+*.egg-info/
+*.pyc
+dist/
+.pytest_cache/
+*.log
+.claude/
+.mcp.json
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store

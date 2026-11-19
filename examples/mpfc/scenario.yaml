@@ -1,0 +1,40 @@
+# The vehicle radio follows an MPFC instance's position (MPFC + PX4/INAV SITL): MPFC publishes
+# UAV.State.Navigation.Position on its MQTT bus as {"client", "topic", "time", "data": {LatDeg,
+# LonDeg, AbsAltM, RelAltM}}. Topic: mpfc/<my_name>/<controller id>/<topic ns>/STATE/<key>; this
+# matches an MPFC config with my_name: uav1 and the uav_controller plugin (id uav_controller, ns UAV).
+# Without a fresh position for stale_after_s the radio neither transmits nor receives.
+# Reuses the bench station configs and keys (`wfbsim keygen examples/bench/keys`).
+
+seed: 1
+report_interval_s: 5
+
+nodes:
+  - name: rocket1
+    radio: ar9280_rocket_m5
+    channel: 165
+    antenna_gain_dbi: 10
+    position: {static: {lat: 36.530440, lon: -83.216383, alt_m: 400}}
+
+  - name: uav1_radio
+    radio: rtl8812eu
+    channel: 165
+    antenna_gain_dbi: 2
+    position:
+      mpfc:
+        host: 127.0.0.1
+        port: 1883
+        topic: mpfc/uav1/uav_controller/UAV/STATE/UAV.State.Navigation.Position
+        stale_after_s: 3
+
+stations:
+  - name: gs
+    config: ../bench/stations/gs.cfg
+    profiles: [gs_sim]
+    nodes: [rocket1]
+    keys: {gs.key: ../bench/keys/gs.key}
+
+  - name: uav1
+    config: ../bench/stations/uav1.cfg
+    profiles: [drone_sim]
+    nodes: [uav1_radio]
+    keys: {drone.key: ../bench/keys/drone.key}

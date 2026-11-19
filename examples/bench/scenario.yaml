@@ -1,0 +1,38 @@
+# Bench: one Rocket M5 ground receive node and one Pi + BL-M8812EU2 vehicle, 10 m apart on channel 165.
+# Mirrors a real hardware bench. Keys: `wfbsim keygen examples/bench/keys` first.
+
+seed: 1
+report_interval_s: 5
+
+medium:
+  rssi_jitter_db: 1.0
+  queue_frames: 64
+
+nodes:
+  - name: rocket1
+    radio: ar9280_rocket_m5
+    channel: 165
+    antenna_gain_dbi: 10
+    tx: true                      # uplink through the Rocket (wifi_txpower None on the GS)
+    position:
+      static: {lat: 36.530440, lon: -83.216383, alt_m: 400}
+
+  - name: uav1_radio
+    radio: rtl8812eu
+    channel: 165
+    antenna_gain_dbi: 2
+    position:
+      static: {lat: 36.530530, lon: -83.216383, alt_m: 400}    # ~10 m north
+
+stations:
+  - name: gs
+    config: stations/gs.cfg
+    profiles: [gs_sim]
+    nodes: [rocket1]
+    keys: {gs.key: keys/gs.key}
+
+  - name: uav1
+    config: stations/uav1.cfg
+    profiles: [drone_sim]
+    nodes: [uav1_radio]
+    keys: {drone.key: keys/drone.key}

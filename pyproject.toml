@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wfbsim"
+version = "0.1.0"
+description = "Radio-medium simulator that lets real wfb-ng run without radios (SITL)"
+requires-python = ">=3.11"
+dependencies = [
+    "pyyaml>=6",
+    "paho-mqtt>=2",
+]
+
+[project.scripts]
+wfbsim = "wfbsim.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+wfbsim = ["radio_profiles.yaml"]

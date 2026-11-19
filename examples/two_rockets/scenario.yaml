@@ -1,0 +1,45 @@
+# Two Rocket M5 ground nodes 6 km apart, one ground station using both (wfb-ng distributed mode).
+# The vehicle flies from Rocket 1 to Rocket 2 in 60 s and holds. Expected: continuous video through
+# RX diversity, and wfb-server switching the uplink TX node ("Switch TX wlan" in the GS log) once the
+# vehicle is heard >= 3 dB better at Rocket 2 (tx_sel_rssi_delta).
+# Reuses the bench station configs and keys (`wfbsim keygen examples/bench/keys`).
+
+seed: 1
+report_interval_s: 5
+
+nodes:
+  - name: rocket1
+    radio: ar9280_rocket_m5
+    channel: 165
+    antenna_gain_dbi: 10
+    position: {static: {lat: 36.530440, lon: -83.216383, alt_m: 400}}
+
+  - name: rocket2
+    radio: ar9280_rocket_m5
+    channel: 165
+    antenna_gain_dbi: 10
+    position: {static: {lat: 36.584413, lon: -83.216383, alt_m: 400}}    # ~6 km north
+
+  - name: uav1_radio
+    radio: rtl8812eu
+    channel: 165
+    antenna_gain_dbi: 2
+    position:
+      waypoints:
+        end: hold
+        points:
+          - {t_s: 0,  lat: 36.530530, lon: -83.216383, alt_m: 520}
+          - {t_s: 60, lat: 36.584323, lon: -83.216383, alt_m: 520}
+
+stations:
+  - name: gs
+    config: ../bench/stations/gs.cfg
+    profiles: [gs_sim]
+    nodes: [rocket1, rocket2]
+    keys: {gs.key: ../bench/keys/gs.key}
+
+  - name: uav1
+    config: ../bench/stations/uav1.cfg
+    profiles: [drone_sim]
+    nodes: [uav1_radio]
+    keys: {drone.key: ../bench/keys/drone.key}
