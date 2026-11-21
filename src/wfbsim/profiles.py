@@ -13,6 +13,8 @@ import yaml
 from .config_reader import ConfigReader
 from .radiotap import PhyMode, PhyParams
 
+SENSITIVITY_PER = 0.1   # a profile's sensitivity_dbm is the receive level at this PER for sensitivity_ref_bytes
+
 
 class Undecodable(Enum):
     """Why a receiver cannot demodulate a frame at all."""
@@ -57,16 +59,21 @@ class RadioProfile:
         return self.noise_floor_dbm + 10 * math.log10(width_mhz / 20)
 
     def required_snr_db(self, phy: PhyParams) -> float:
-        """SNR at the 10 % PER point (bandwidth-independent: noise scales with width)."""
+        """SNR at the SENSITIVITY_PER point for sensitivity_ref_bytes (bandwidth-independent: noise
+        scales with width)."""
         return (self.sensitivity_dbm[phy.rate_mcs] - self.noise_floor_dbm
                 + self.stream_penalty_db * (phy.nss - 1))
 
     def packet_error_rate(self, sinr_db: float, phy: PhyParams, mpdu_bytes: int) -> float:
-        width = self.per_width_db
-        # Logistic in dB, centred so that PER = 10 % exactly at the required SNR.
-        x = (sinr_db - self.required_snr_db(phy) + width * math.log(9)) / width
-        per_ref = 1.0 / (1.0 + math.exp(min(x, 700.0)))
-        return 1.0 - (1.0 - per_ref) ** (mpdu_bytes / self.sensitivity_ref_bytes)
+        """Logistic waterfall in dB. Frame length shifts the curve instead of reshaping it: at the
+        required SNR the PER is what independent bit errors give for this length,
+        1 − (1 − SENSITIVITY_PER)^(bytes / sensitivity_ref_bytes), and the tail stays as steep as the
+        reference curve's. (Scaling the probability instead fattens the tail for short frames: far below
+        sensitivity a 4·10⁻⁶ success for 1000 bytes became ~3 % for 288 bytes.)"""
+        per_at_required = 1.0 - (1.0 - SENSITIVITY_PER) ** (mpdu_bytes / self.sensitivity_ref_bytes)
+        x = ((sinr_db - self.required_snr_db(phy)) / self.per_width_db
+             + math.log((1.0 - per_at_required) / per_at_required))
+        return 1.0 / (1.0 + math.exp(min(x, 700.0)))
 
 
 def _profile_from_mapping(name: str, data: Mapping[str, Any], where: str) -> RadioProfile:

@@ -38,7 +38,8 @@ class PreparedRun:
                 binding = self.bindings[ip]
                 lines.append(f"  {name:<14} {ip:<12} station={plan.station.name:<10} ch {node.channel} "
                              f"({node.freq_mhz} MHz, {node.width_mhz} MHz) {node.radio.name} "
-                             f"tx={'yes' if node.tx_enabled else 'no'} injector ports={list(binding.tx_ports())}")
+                             f"tx={'yes' if node.tx_enabled else 'no'} antenna {node.antenna.describe()} "
+                             f"injector ports={list(binding.tx_ports())}")
         lines += ["", "stations:"]
         for plan in self.plans:
             ports = ", ".join(f"{p}: stats {s} api {a}" for p, (s, a) in plan.profile_ports.items())

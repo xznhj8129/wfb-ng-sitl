@@ -91,11 +91,22 @@ datagrams at the corresponding wall-clock moments (scheduler jitter ≈ 1 ms).
 For transmitter *t* and receiver *r* on the same channel:
 
 ```
-P_rx = P_tx(t) + G(t) + G(r) − FSPL(d, f) − L_extra − S(t,r)
+P_rx = P_tx(t) + G_t(→r) + G_r(→t) − FSPL(d, f) − L_extra − S(t,r)
 FSPL = 20·log10(d_m) + 20·log10(f_MHz) − 27.55      (d clamped to ≥ 1 m)
 ```
 
 * `d` is the 3-D distance between the node positions at evaluation time.
+* `G_x(→y)` is node x's antenna gain in the direction of node y. An antenna without beamwidths is
+  isotropic: its peak gain in every direction. With beamwidths, the direction is taken as azimuth
+  (clockwise from true north) and elevation (above the local horizontal) in x's local
+  east-north-up frame, and the pattern is that of 3GPP TR 38.901 Table 7.3-1 with the antenna's own
+  figures: `A_h = min(12·(Δaz / BW_h)², A_max)`, `A_v = min(12·(Δel / BW_v)², A_max)`,
+  `G = G_peak − min(A_h + A_v, A_max)`. `BW` is the full half-power beamwidth (3 dB down at
+  `Δ = BW/2`), `Δaz` and `Δel` are the offsets from the boresight, `A_max` the floor (default
+  30 dB). A plane without a beamwidth contributes nothing (omnidirectional in azimuth, or no
+  elevation pattern).
+* The boresight is fixed (azimuth, elevation) or kept by an ideal tracker on another node's current
+  position (no slew rate, no lag). A tracker whose target has no fix holds its last pointing.
 * `L_extra` is a scenario-wide extra path loss (dB), default 0.
 * `S(t,r)` is optional static log-normal shadowing per node pair (σ from the scenario, default 0),
   drawn once per pair from the scenario seed.
@@ -115,13 +126,17 @@ A transmission is evaluated for each receiver at its end time:
    Interference is the sum of the mean received power of every other transmission overlapping
    it in time at that receiver, added to the noise.
 4. **Packet error:** with `req` = the profile's sensitivity for that MCS minus its noise floor
-   (sensitivity defined as 10 % PER at `sensitivity_ref_bytes`),
-   `PER_ref = 1 / (1 + exp((SINR − req + w·ln 9) / w))` with logistic width `w`, then scaled to the
-   frame length: `PER = 1 − (1 − PER_ref)^(bytes / sensitivity_ref_bytes)`. One draw decides.
+   (sensitivity defined as 10 % PER at `sensitivity_ref_bytes`), a logistic waterfall of width `w`
+   whose position depends on the frame length:
+   `p_req = 1 − 0.9^(bytes / sensitivity_ref_bytes)` (the PER at `req` under independent bit
+   errors), `PER = 1 / (1 + exp((SINR − req) / w + ln((1 − p_req) / p_req)))`. Length moves the curve
+   (shorter frames gain a fraction of a dB) but does not flatten its tail, so no frame decodes far
+   below its MCS's sensitivity; every MCS's curve lies at or above MCS 0's, so a frame too weak to
+   detect is lost. One draw decides.
    A loss is attributed to **collision** when the same frame would have succeeded without
    interference, otherwise to **signal**.
 
-STBC transmit diversity gain, multipath fading and antenna patterns are not modelled.
+STBC transmit diversity gain and multipath fading are not modelled.
 
 ### 3.3 Airtime and access (CSMA/CA, per node)
 
@@ -149,7 +164,8 @@ access overhead ≈ 1.04 ms, i.e. ≈ 960 frames/s for a saturated channel; the 
 ### 3.4 Unknown position
 
 A node whose position source has no current fix neither transmits (frames dropped, counted) nor
-receives.
+receives. A tracking antenna whose target has never had a fix has no pointing: until then its node's
+links are evaluated as unknown position (nothing it sends is received, it receives nothing).
 
 ## 4. Stations
 
@@ -216,7 +232,10 @@ YAML; unknown keys are errors. Paths are relative to the scenario file.
 | `nodes[].radio` | required | radio profile name |
 | `nodes[].channel` | required | IEEE 802.11 channel number (2.4 / 5 GHz) |
 | `nodes[].width_mhz` | 20 | channel width: 5, 10, 20, 40, 80, 160 |
-| `nodes[].antenna_gain_dbi` | required | |
+| `nodes[].antenna.gain_dbi` | required | peak gain; alone = isotropic |
+| `nodes[].antenna.beamwidth_deg` | unset | `{horizontal, vertical}` full half-power widths, either or both; a missing plane is omnidirectional |
+| `nodes[].antenna.max_attenuation_db` | 30 | pattern floor below peak (3GPP TR 38.901 A_max) |
+| `nodes[].antenna.pointing` | required with `beamwidth_deg` | `{azimuth_deg, elevation_deg: 0}` (azimuth only with a horizontal beamwidth), or `{track: <node>}` for an ideal tracker |
 | `nodes[].tx_power_dbm` | profile value | |
 | `nodes[].tx` | true | false = receive-only (`wifi_txpower: 'off'` for that cluster node) |
 | `nodes[].position` | required | exactly one of `static: {lat, lon, alt_m}`, `waypoints: {end: hold\|loop, points: [{t_s, lat, lon, alt_m}, …]}`, `mpfc: {host: 127.0.0.1, port: 1883, topic, stale_after_s: 3}` |
@@ -228,7 +247,8 @@ YAML; unknown keys are errors. Paths are relative to the scenario file.
 
 ## 8. Not covered
 
-RF reality (multipath, fading, antenna patterns, adjacent-channel and external interference),
-driver and hardware behaviour (whether a given chip honours carrier sense when injecting, rfkill,
-USB hot-plug, node RAM/CPU limits), and sub-millisecond timing. Those remain bench and field
+RF reality (multipath, fading, terrain, earth bulge and Fresnel-zone obstruction — every path is line
+of sight — measured antenna patterns, adjacent-channel and external interference), tracker slew and
+lag, driver and hardware behaviour (whether a given chip honours carrier sense when injecting,
+rfkill, USB hot-plug, node RAM/CPU limits), and sub-millisecond timing. Those remain bench and field
 work.

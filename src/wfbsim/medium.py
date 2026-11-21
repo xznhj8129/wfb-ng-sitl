@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable
 
-from .geo import GeoPosition
+from .antenna import FixedPointing, TrackPointing
+from .geo import GeoPosition, LookAngle
 from .phy import CW_MIN, ChannelTiming, PhyError, channel_timing, frame_airtime_s
 from .profiles import Undecodable
 from .scenario import MediumConfig, NodeConfig
@@ -125,10 +126,14 @@ class RadioNode:
     backoff_slots: int | None = None   # slots left when the current backoff began; None = draw a new backoff
     backoff_begin: float = 0.0         # end of DIFS: slot counting starts here
     backoff_expiry: float = 0.0
+    boresight: LookAngle | None = None   # current antenna pointing; None: no pattern, or tracker without a fix yet
     counters: NodeCounters = field(default_factory=NodeCounters)
 
     def __post_init__(self) -> None:
         self.timing = channel_timing(self.config.width_mhz)
+        pointing = self.config.antenna.pointing
+        if isinstance(pointing, FixedPointing):
+            self.boresight = pointing.boresight
 
     @property
     def name(self) -> str:
@@ -145,6 +150,7 @@ class Medium:
         self._rng = random.Random(seed)
         self._shadowing_rng = random.Random(seed ^ 0x5EED)
         self.nodes: list[RadioNode] = []
+        self._by_name: dict[str, RadioNode] = {}
         self._by_channel: dict[int, list[RadioNode]] = {}
         self._history: dict[int, deque[Transmission]] = {}
         self.channel_counters: dict[int, ChannelCounters] = {}
@@ -156,6 +162,7 @@ class Medium:
 
     def add_node(self, node: RadioNode) -> None:
         self.nodes.append(node)
+        self._by_name[node.name] = node
         self._by_channel.setdefault(node.config.channel, []).append(node)
         self._history.setdefault(node.config.channel, deque())
         self.channel_counters.setdefault(node.config.channel, ChannelCounters())
@@ -174,10 +181,27 @@ class Medium:
         a, b = sender.position(now), receiver.position(now)
         if a is None or b is None:
             return None
+        tx_gain = self._antenna_gain_dbi(sender, a, b, now)
+        rx_gain = self._antenna_gain_dbi(receiver, b, a, now)
+        if tx_gain is None or rx_gain is None:
+            return None
         distance = max(a.distance_m(b), _MIN_DISTANCE_M)
         fspl = 20 * math.log10(distance) + 20 * math.log10(sender.config.freq_mhz) - 27.55
-        return (sender.config.tx_power_dbm + sender.config.antenna_gain_dbi + receiver.config.antenna_gain_dbi
+        return (sender.config.tx_power_dbm + tx_gain + rx_gain
                 - fspl - self.config.extra_path_loss_db - self._shadowing[frozenset((sender.name, receiver.name))])
+
+    def _antenna_gain_dbi(self, node: RadioNode, own: GeoPosition, toward: GeoPosition, now: float) -> float | None:
+        """`node`'s antenna gain in the direction of `toward`; None while a tracker has never had a target fix."""
+        antenna = node.config.antenna
+        if antenna.pointing is None:
+            return antenna.gain_dbi
+        if isinstance(antenna.pointing, TrackPointing):
+            target = self._by_name[antenna.pointing.target].position(now)
+            if target is not None:              # without a fix the tracker holds its last pointing
+                node.boresight = own.look_angle(target)
+        if node.boresight is None:
+            return None
+        return antenna.gain_toward(node.boresight, own.look_angle(toward))
 
     def _senses(self, node: RadioNode, tx: Transmission, now: float) -> bool:
         power = self.rx_power_dbm(tx.sender, node, now)

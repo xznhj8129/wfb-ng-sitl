@@ -1,0 +1,59 @@
+# Dish: one ground station with two Rocket M5 nodes on one mast:
+#   gs_dish  30 dBi, 5° beam, kept on the vehicle by an ideal tracker, receive-only (no EIRP limit on RX gain)
+#   gs_omni  10 dBi omni with a 12° vertical beam, carries the uplink
+# The bench vehicle flies straight north, 0 -> 60 km in 120 s, then holds. Free space with these
+# profiles: the dish hears the vehicle at about -71 dBm at 5 km and -91 dBm at 50 km (the Rocket's
+# MCS1 10 % PER point is -92 dBm per chain): the dish starts losing frames near 50 km and FEC keeps
+# the video clean to 60 km. The uplink through the omni fades from ~10 km: beyond that the omni can
+# no longer hear the vehicle, so it also transmits over the vehicle's own video (half duplex), and
+# its transmissions blank the co-located dish for their duration. Straight above the mast the omni's
+# vertical pattern is 30 dB down; the uplink still closes there with ~5 dB to spare.
+# The path is always line of sight: no terrain or earth bulge (CONTRACT.md §8).
+# Reuses the bench station configs and keys (`wfbsim keygen examples/bench/keys`).
+
+seed: 1
+report_interval_s: 5
+
+nodes:
+  - name: gs_dish
+    radio: ar9280_rocket_m5
+    channel: 165
+    tx: false
+    antenna:
+      gain_dbi: 30
+      beamwidth_deg: {horizontal: 5, vertical: 5}
+      pointing: {track: uav1_radio}
+    position: {static: {lat: 36.530440, lon: -83.216383, alt_m: 410}}
+
+  - name: gs_omni
+    radio: ar9280_rocket_m5
+    channel: 165
+    antenna:
+      gain_dbi: 10
+      beamwidth_deg: {vertical: 12}
+      pointing: {elevation_deg: 0}
+    position: {static: {lat: 36.530440, lon: -83.216330, alt_m: 412}}
+
+  - name: uav1_radio
+    radio: rtl8812eu
+    channel: 165
+    antenna: {gain_dbi: 2}
+    position:
+      waypoints:
+        end: hold
+        points:
+          - {t_s: 0,   lat: 36.530530, lon: -83.216383, alt_m: 520}
+          - {t_s: 120, lat: 37.070200, lon: -83.216383, alt_m: 520}    # ~60 km north
+
+stations:
+  - name: gs
+    config: ../bench/stations/gs.cfg
+    profiles: [gs_sim]
+    nodes: [gs_dish, gs_omni]
+    keys: {gs.key: ../bench/keys/gs.key}
+
+  - name: uav1
+    config: ../bench/stations/uav1.cfg
+    profiles: [drone_sim]
+    nodes: [uav1_radio]
+    keys: {drone.key: ../bench/keys/drone.key}

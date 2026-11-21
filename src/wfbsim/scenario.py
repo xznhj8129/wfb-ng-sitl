@@ -9,6 +9,7 @@ from typing import Any, Mapping
 
 import yaml
 
+from .antenna import AntennaConfig, TrackPointing, antenna_config
 from .config_reader import ConfigError, ConfigReader
 from .phy import CHANNEL_WIDTHS_MHZ, channel_frequency_mhz
 from .positions import PositionSource, position_source
@@ -40,7 +41,7 @@ class NodeConfig:
     channel: int
     freq_mhz: int
     width_mhz: int
-    antenna_gain_dbi: float
+    antenna: AntennaConfig
     tx_power_dbm: float
     tx_enabled: bool          # False: receive-only (wfb-ng cluster wifi_txpower 'off')
     position: PositionSource
@@ -96,6 +97,7 @@ def load_scenario(path: Path, clock: Any = time.monotonic) -> Scenario:
     duplicates = sorted({n for n in names if names.count(n) > 1})
     if duplicates:
         raise ConfigError(f"{path.name}: duplicate node names {duplicates}")
+    _check_tracking(path.name, nodes)
 
     stations = tuple(_station(item, f"{path.name}.stations[{i}]", base)
                      for i, item in enumerate(root.list("stations")))
@@ -130,7 +132,7 @@ def _node(data: Any, where: str, profiles: Mapping[str, RadioProfile], clock: An
         channel=channel,
         freq_mhz=channel_frequency_mhz(channel),
         width_mhz=width,
-        antenna_gain_dbi=r.float("antenna_gain_dbi"),
+        antenna=antenna_config(r.mapping("antenna"), f"{where}.antenna"),
         tx_power_dbm=r.float("tx_power_dbm", radio.tx_power_dbm),
         tx_enabled=r.bool("tx", True),
         position=position_source(r.mapping("position"), f"{where}.position", clock),
@@ -162,6 +164,14 @@ def _station(data: Any, where: str, base: Path) -> StationConfig:
     if not station.profiles or not station.nodes:
         raise ConfigError(f"{where}: a station needs at least one profile and one node")
     return station
+
+
+def _check_tracking(where: str, nodes: tuple[NodeConfig, ...]) -> None:
+    names = {n.name for n in nodes}
+    for node in nodes:
+        pointing = node.antenna.pointing
+        if isinstance(pointing, TrackPointing) and (pointing.target not in names or pointing.target == node.name):
+            raise ConfigError(f"{where}: node {node.name!r} tracks {pointing.target!r}, which is not another node")
 
 
 def _check_ownership(where: str, node_names: list[str], stations: tuple[StationConfig, ...]) -> None:

@@ -10,27 +10,27 @@ nodes:
   - name: rocket1
     radio: ar9280_rocket_m5
     channel: 165
-    antenna_gain_dbi: 10
+    antenna: {gain_dbi: 10}
     position: {static: {lat: 36.530440, lon: -83.216383, alt_m: 400}}
   - name: uav1_radio
     radio: rtl8812eu
     channel: 165
-    antenna_gain_dbi: 2
+    antenna: {gain_dbi: 2}
     position: {static: {lat: 36.530710, lon: -83.216383, alt_m: 430}}
   - name: uav2_radio
     radio: rtl8812eu
     channel: 165
-    antenna_gain_dbi: 2
+    antenna: {gain_dbi: 2}
     position: {static: {lat: 36.530440, lon: -83.215716, alt_m: 430}}
   - name: uav3_radio
     radio: rtl8812eu
     channel: 165
-    antenna_gain_dbi: 2
+    antenna: {gain_dbi: 2}
     position: {static: {lat: 36.529900, lon: -83.216383, alt_m: 430}}
   - name: uav4_radio
     radio: rtl8812eu
     channel: 165
-    antenna_gain_dbi: 2
+    antenna: {gain_dbi: 2}
     position: {static: {lat: 36.530440, lon: -83.217050, alt_m: 430}}
 
 stations:

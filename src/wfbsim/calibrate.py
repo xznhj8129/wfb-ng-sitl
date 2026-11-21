@@ -15,6 +15,7 @@ import itertools
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .antenna import DEFAULT_MAX_ATTENUATION_DB, AntennaConfig
 from .geo import GeoPosition
 from .medium import EventScheduler, Medium, RadioNode, Transmission
 from .phy import CW_MIN, channel_timing, frame_airtime_s
@@ -29,6 +30,8 @@ _PAYLOAD_BYTES = 1432          # wfb packet of a ~1400-byte RTP datagram (FEC + 
 _PHY = PhyParams(PhyMode.HT, mcs_index=1, nss=1, bandwidth_mhz=20, short_gi=False, stbc=True, ldpc=False)
 _OFFER_INTERVAL_S = 0.0005     # faster than the channel can serve: every queue stays full
 _SPACING_DEG = 0.0003          # ~33 m between nodes: everyone senses everyone
+_ANTENNA = AntennaConfig(gain_dbi=2.0, horizontal_beamwidth_deg=None, vertical_beamwidth_deg=None,
+                         max_attenuation_db=DEFAULT_MAX_ATTENUATION_DB, pointing=None)   # isotropic
 
 
 class _VirtualLoop:
@@ -95,8 +98,9 @@ def run_calibration(nodes: int, seconds: float, seed: int = 1) -> CalibrationRes
     profile = load_profiles(None, "calibrate")["rtl8812eu"]
     radios = []
     for i in range(nodes):
-        config = NodeConfig(f"n{i}", profile, 165, 5825, 20, 2.0, profile.tx_power_dbm, True,
-                            StaticPosition(GeoPosition(36.530440 + i * _SPACING_DEG, -83.216383, 430.0)))
+        config = NodeConfig(name=f"n{i}", radio=profile, channel=165, freq_mhz=5825, width_mhz=20,
+                            antenna=_ANTENNA, tx_power_dbm=profile.tx_power_dbm, tx_enabled=True,
+                            position=StaticPosition(GeoPosition(36.530440 + i * _SPACING_DEG, -83.216383, 430.0)))
         address = f"127.0.1.{i + 1}"
         radio = RadioNode(config, address, NodeBinding(address, ()), forward=lambda datagram, destinations: None)
         medium.add_node(radio)
