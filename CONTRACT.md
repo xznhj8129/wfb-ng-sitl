@@ -71,7 +71,8 @@ filter of the `wfb_rx -f -p P -i L` forwarders a real node would run.
 
 ### 2.4 Bindings come from wfb-ng, never re-derived
 
-For each station, wfbsim runs wfb-ng's own `wfb_ng.cluster.parse_cluster_services(profiles)`
+For each station, wfbsim runs wfb-ng's own `wfb_ng.cluster.parse_cluster_services(profiles)`, with
+the profiles sorted as `wfb-server` sorts its `--profiles` before allocating ports,
 against the station's effective config (subprocess `python -m wfbsim.station_map`) and uses the
 result as the single source of truth for: node IPs, per service `link_id`, `stream_rx`,
 `stream_tx`, `tx_port_base`, wlans, and the aggregator address/port (`rx_fwd`). Port allocation is

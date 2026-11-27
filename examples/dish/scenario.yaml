@@ -1,13 +1,8 @@
 # Dish: one ground station with two Rocket M5 nodes on one mast:
 #   gs_dish  30 dBi, 5° beam, kept on the vehicle by an ideal tracker, receive-only (no EIRP limit on RX gain)
 #   gs_omni  10 dBi omni with a 12° vertical beam, carries the uplink
-# The bench vehicle flies straight north, 0 -> 60 km in 120 s, then holds. Free space with these
-# profiles: the dish hears the vehicle at about -71 dBm at 5 km and -91 dBm at 50 km (the Rocket's
-# MCS1 10 % PER point is -92 dBm per chain): the dish starts losing frames near 50 km and FEC keeps
-# the video clean to 60 km. The uplink through the omni fades from ~10 km: beyond that the omni can
-# no longer hear the vehicle, so it also transmits over the vehicle's own video (half duplex), and
-# its transmissions blank the co-located dish for their duration. Straight above the mast the omni's
-# vertical pattern is 30 dB down; the uplink still closes there with ~5 dB to spare.
+# The bench vehicle flies straight north to ~60 km in 120 s, then holds: compare how far the video
+# gets through the dish with how far the uplink gets through the omni.
 # The path is always line of sight: no terrain or earth bulge (CONTRACT.md §8).
 # Reuses the bench station configs and keys (`wfbsim keygen examples/bench/keys`).
 

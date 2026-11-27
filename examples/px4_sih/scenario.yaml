@@ -1,0 +1,41 @@
+# PX4 SIH SITL flown over the simulated link: PX4's GCS MAVLink (UDP 127.0.0.1:14550) enters the
+# vehicle station, crosses the simulated radios, and leaves the ground station on UDP 14650 for a GCS.
+# Same radios as examples/bench (Rocket M5 ground node, 8812EU vehicle), 10 m apart.
+# Keys: the bench pair (`wfbsim keygen examples/bench/keys` once).
+# Run: start this scenario, then PX4 (make px4_sitl_sih sihsim_quadx), then a GCS on udpin :14650.
+
+seed: 1
+report_interval_s: 5
+
+medium:
+  rssi_jitter_db: 1.0
+  queue_frames: 64
+
+nodes:
+  - name: rocket1
+    radio: ar9280_rocket_m5
+    channel: 165
+    antenna: {gain_dbi: 10}
+    tx: true                      # uplink (GCS commands) through the Rocket
+    position:
+      static: {lat: 36.530440, lon: -83.216383, alt_m: 400}
+
+  - name: uav1_radio
+    radio: rtl8812eu
+    channel: 165
+    antenna: {gain_dbi: 2}
+    position:
+      static: {lat: 36.530530, lon: -83.216383, alt_m: 400}    # ~10 m north
+
+stations:
+  - name: gs
+    config: stations/gs.cfg
+    profiles: [gs_px4]
+    nodes: [rocket1]
+    keys: {gs.key: ../bench/keys/gs.key}
+
+  - name: uav1
+    config: stations/uav1.cfg
+    profiles: [drone_px4]
+    nodes: [uav1_radio]
+    keys: {drone.key: ../bench/keys/drone.key}

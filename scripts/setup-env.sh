@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build a self-contained environment for wfbsim in wfbsim/.venv:
+# Build a self-contained environment for wfbsim in wfbsim/.venv (or $WFBSIM_VENV, e.g. for a
+# second machine sharing this checkout with another Python version):
 #   - wfb-ng at the pinned release (C binaries + wfb_ng Python package), no system install, no root
 #   - wfbsim itself (editable)
 # Re-running is safe: an existing checkout at the pinned commit is reused.
@@ -13,7 +14,7 @@ WFB_NG_PY_DEPS=(twisted pyroute2 pyserial msgpack jinja2 pyyaml)
 PYTHON=${PYTHON:-/usr/bin/python3}
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-VENV=${ROOT}/.venv
+VENV=${WFBSIM_VENV:-${ROOT}/.venv}
 SRC=${ROOT}/build/wfb-ng
 
 if [[ ! -d ${SRC}/.git ]]; then

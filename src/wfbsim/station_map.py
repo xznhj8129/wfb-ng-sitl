@@ -14,7 +14,9 @@ import sys
 def main() -> None:
     from wfb_ng.cluster import parse_cluster_services
 
-    _services, cluster_nodes = parse_cluster_services(sys.argv[1:])
+    # wfb-server sorts --profiles before it allocates ports (wfb_ng/server.py, main); the bindings
+    # match the running server only in that order (with 10+ profiles 'x10' sorts before 'x2').
+    _services, cluster_nodes = parse_cluster_services(sorted(sys.argv[1:]))
     out = {
         node_ip: {
             service_key: {

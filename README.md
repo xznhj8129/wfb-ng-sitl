@@ -61,6 +61,10 @@ Build the environment once. It compiles wfb-ng 26.11 and installs it, together w
 ./scripts/setup-env.sh
 ```
 
+If the checkout is shared with another machine that has a different Python version, give each
+machine its own environment: `WFBSIM_VENV=~/wfbsim-venv ./scripts/setup-env.sh`, then run
+`~/wfbsim-venv/bin/wfbsim`.
+
 Create the key pair for the bench example and run it for a minute:
 
 ```bash
@@ -84,11 +88,13 @@ address and ports each radio and station received.
 | `examples/bench` | One receiver, one vehicle at 10 m: video, MAVLink and a two-way data stream |
 | `examples/range` | The vehicle flies away to 9 km; watch FEC work harder and then the link fade |
 | `examples/two_rockets` | Two ground receivers 6 km apart; continuous video through diversity and an uplink handover |
-| `examples/dish` | A tracking 30 dBi receive-only dish and an omni for the uplink on one mast: video stays clean out to 60 km while the uplink fades from ~10 km |
+| `examples/dish` | A tracking receive-only dish and an omni for the uplink on one mast, while the vehicle flies out to 60 km |
 | `examples/swarm4` | Four vehicles on one channel, each with its own link, key and ports on one ground station |
 | `examples/mpfc` | The vehicle's radio follows an MPFC instance's position (MPFC + PX4/INAV SITL) |
+| `examples/px4_sih` | PX4 SIH SITL flown over the link by a command-line test GCS (`gcs_test.py`, needs pymavlink): link quality, then arm, take off, hover, land |
+| `examples/px4_swarm` | N PX4 SIH vehicles at once (`make_swarm.py` writes the scenario: one link and key per vehicle, receivers and channels; `run_swarm.sh` launches PX4, optionally switches MAVLink to `low_bandwidth`, and flies every vehicle) |
 
-`range`, `two_rockets`, `dish` and `mpfc` reuse the bench station configs and keys. `swarm4` needs one key
+`range`, `two_rockets`, `dish` and `mpfc` reuse the bench station configs and keys; `px4_sih` reuses the bench keys. `swarm4` needs one key
 pair per vehicle: `for n in 1 2 3 4; do .venv/bin/wfbsim keygen examples/swarm4/keys/uav$n; done`.
 
 ## Writing a scenario
