@@ -7,6 +7,8 @@ and a profile on the ground station that hands its MAVLink to a GCS on UDP GCS_P
 Vehicles sit on a ring around the first receiver; receivers are spread on a line.
 With --channels, vehicles are split round-robin over the channels and each channel gets its own
 ground station (one wfb-server) with --receivers receivers on that channel.
+Radios: --gs-radio and --vehicle-radio name wfbsim radio profiles; LDPC is used when every radio in
+the scenario can decode it. --width-mhz sets every node's channel width (frames stay HT20 MCS).
 
 Run with the wfbsim environment's Python (it calls wfb_keygen next to it):
   ~/wfbsim-venv/bin/python make_swarm.py OUT_DIR --vehicles 8 [--receivers 1] [--channels 165,149] [--radius-m 2000]
@@ -22,11 +24,16 @@ from pathlib import Path
 
 import yaml
 
+from wfbsim.profiles import load_profiles
+
 HOME_LAT, HOME_LON, HOME_ALT_M = 36.530440, -83.216383, 400.0   # Sneedville, TN
 PX4_GCS_PORT_BASE = 18570          # PX4 SITL GCS link local port = 18570 + instance
 GCS_PORT_BASE = 15000              # ground station MAVLink for vehicle i goes to 15000 + i
 GS_MAVLINK_SYSID = 250             # wfb-ng's injected RADIO_STATUS; default 3 would collide with vehicle 3
 DEFAULT_CHANNELS = "165"
+DEFAULT_RADIO = "rtl8812eu"           # BL-M8812EU2 class, both ends
+GS_ANTENNA_DBI = 10.0
+VEHICLE_ANTENNA_DBI = 2.0
 METRES_PER_DEG_LAT = 111320.0
 
 COMMON = """[common]
@@ -34,7 +41,7 @@ wifi_channel = {channel}
 wifi_region = 'US'
 {agg}
 [base]
-ldpc = 0    # Rocket M5 (AR9280) cannot decode LDPC
+ldpc = {ldpc}    # {ldpc_note}
 stbc = 1
 """
 
@@ -60,6 +67,9 @@ def main() -> int:
     ap.add_argument("--radius-m", type=float, default=2000.0, help="ring radius of the vehicles around the first receiver")
     ap.add_argument("--vehicle-alt-m", type=float, default=50.0, help="vehicle radios above the receivers")
     ap.add_argument("--agg", type=float, help="mavlink_agg_timeout [s] on all stations (wfb-ng default 0.1)")
+    ap.add_argument("--gs-radio", default=DEFAULT_RADIO, help="wfbsim radio profile of the receivers")
+    ap.add_argument("--vehicle-radio", default=DEFAULT_RADIO, help="wfbsim radio profile of the vehicles")
+    ap.add_argument("--width-mhz", type=int, default=20, help="channel width of every node")
     args = ap.parse_args()
 
     out = args.out
@@ -67,6 +77,10 @@ def main() -> int:
     keygen = Path(sys.executable).parent / "wfb_keygen"
     agg = f"mavlink_agg_timeout = {args.agg}\n" if args.agg is not None else ""
     channels = [int(c) for c in args.channels.split(",")]
+    profiles = load_profiles(None, "built-in")
+    ldpc_ok = profiles[args.gs_radio].ldpc_rx and profiles[args.vehicle_radio].ldpc_rx
+    ldpc_note = "every radio here decodes LDPC" if ldpc_ok else "a radio here cannot decode LDPC"
+    fmt = {"agg": agg, "ldpc": int(ldpc_ok), "ldpc_note": ldpc_note}
 
     nodes, stations = [], []
     groups = {ch: {"receivers": [], "profiles": [], "keys": {}, "sections": []} for ch in channels}
@@ -74,17 +88,19 @@ def main() -> int:
         for k in range(args.receivers):
             name = f"rx{ch}_{k + 1}"
             groups[ch]["receivers"].append(name)
-            nodes.append({"name": name, "radio": "ar9280_rocket_m5", "channel": ch, "antenna": {"gain_dbi": 10},
+            nodes.append({"name": name, "radio": args.gs_radio, "channel": ch, "width_mhz": args.width_mhz,
+                          "antenna": {"gain_dbi": GS_ANTENNA_DBI},
                           "tx": True, "position": {"static": {**offset(0.0, k * args.receiver_spacing_m), "alt_m": HOME_ALT_M}}})
 
     for i in range(1, args.vehicles + 1):
         ch = channels[(i - 1) % len(channels)]
-        common = COMMON.format(channel=ch, agg=agg)
+        common = COMMON.format(channel=ch, **fmt)
         key_dir = out / "keys" / f"uav{i}"
         key_dir.mkdir(parents=True)
         subprocess.run([str(keygen)], cwd=key_dir, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         bearing = 2 * math.pi * (i - 1) / args.vehicles
-        nodes.append({"name": f"uav{i}_radio", "radio": "rtl8812eu", "channel": ch, "antenna": {"gain_dbi": 2},
+        nodes.append({"name": f"uav{i}_radio", "radio": args.vehicle_radio, "channel": ch, "width_mhz": args.width_mhz,
+                      "antenna": {"gain_dbi": VEHICLE_ANTENNA_DBI},
                       "position": {"static": {**offset(args.radius_m * math.cos(bearing), args.radius_m * math.sin(bearing)),
                                               "alt_m": HOME_ALT_M + args.vehicle_alt_m}}})
         (out / "stations" / f"uav{i}.cfg").write_text(
@@ -104,13 +120,14 @@ def main() -> int:
         cfg = f"stations/gs_ch{ch}.cfg"
         (out / cfg).write_text(
             f"# Ground station for channel {ch}: one MAVLink profile per vehicle; vehicle i's MAVLink goes to UDP {GCS_PORT_BASE}+i.\n\n"
-            f"{COMMON.format(channel=ch, agg=agg)}\n[mavlink]\nmavlink_sys_id = {GS_MAVLINK_SYSID}\n\n" + "\n".join(grp["sections"]))
+            f"{COMMON.format(channel=ch, **fmt)}\n[mavlink]\nmavlink_sys_id = {GS_MAVLINK_SYSID}\n\n" + "\n".join(grp["sections"]))
         stations.append({"name": f"gs_ch{ch}", "config": cfg, "profiles": grp["profiles"], "nodes": grp["receivers"], "keys": grp["keys"]})
 
     scenario = {"seed": 1, "report_interval_s": 10, "medium": {"rssi_jitter_db": 1.0, "queue_frames": 64},
                 "nodes": nodes, "stations": stations}
     (out / "scenario.yaml").write_text(
-        f"# {args.vehicles} PX4 SITL vehicles, channels {args.channels}, {args.receivers} receiver(s) per channel, ring radius {args.radius_m:.0f} m. "
+        f"# {args.vehicles} PX4 SITL vehicles, channels {args.channels} at {args.width_mhz} MHz, {args.receivers} {args.gs_radio} receiver(s) per channel, "
+        f"{args.vehicle_radio} vehicles, ring radius {args.radius_m:.0f} m, LDPC {int(ldpc_ok)}. "
         f"Generated by make_swarm.py.\n" + yaml.safe_dump(scenario, sort_keys=False))
     print(f"{out}: {args.vehicles} vehicles, channels {args.channels}, {args.receivers} receiver(s) per channel, "
           f"GCS ports {GCS_PORT_BASE + 1}..{GCS_PORT_BASE + args.vehicles}")
