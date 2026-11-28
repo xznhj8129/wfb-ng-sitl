@@ -162,6 +162,8 @@ class Medium:
         self.channel_counters: dict[int, ChannelCounters] = {}
         self._busy_until: dict[int, float] = {}
         self._shadowing: dict[frozenset[str], float] = {}
+        # Last link budget per (sender, receiver), valid while both positions and pointings are unchanged.
+        self._link_cache: dict[tuple[str, str], tuple[tuple, float | None]] = {}
         self.transmission_listeners: list[Callable[[Transmission], None]] = []
 
     # ---- setup ---------------------------------------------------------------------------------
@@ -184,26 +186,42 @@ class Medium:
     # ---- link budget ---------------------------------------------------------------------------
 
     def rx_power_dbm(self, sender: RadioNode, receiver: RadioNode, now: float) -> float | None:
+        """Mean received power (no fading); recomputed only when a position or an antenna pointing changed."""
         a, b = sender.position(now), receiver.position(now)
         if a is None or b is None:
             return None
-        tx_gain = self._antenna_gain_dbi(sender, a, b, now)
-        rx_gain = self._antenna_gain_dbi(receiver, b, a, now)
+        self._refresh_tracking(sender, a, now)
+        self._refresh_tracking(receiver, b, now)
+        key = (a, b, sender.boresight, receiver.boresight)
+        cached = self._link_cache.get((sender.name, receiver.name))
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        power = self._link_budget(sender, receiver, a, b)
+        self._link_cache[(sender.name, receiver.name)] = (key, power)
+        return power
+
+    def _link_budget(self, sender: RadioNode, receiver: RadioNode, a: GeoPosition, b: GeoPosition) -> float | None:
+        tx_gain = self._antenna_gain_dbi(sender, a, b)
+        rx_gain = self._antenna_gain_dbi(receiver, b, a)
         if tx_gain is None or rx_gain is None:
             return None
         path_loss = path_loss_db(a, b, sender.config.freq_mhz, self.config.ground)
         return (sender.config.tx_power_dbm + tx_gain + rx_gain
                 - path_loss - self.config.extra_path_loss_db - self._shadowing[frozenset((sender.name, receiver.name))])
 
-    def _antenna_gain_dbi(self, node: RadioNode, own: GeoPosition, toward: GeoPosition, now: float) -> float | None:
+    def _refresh_tracking(self, node: RadioNode, own: GeoPosition, now: float) -> None:
+        """Point a tracking antenna at its target's current position; without a fix it holds its last pointing."""
+        pointing = node.config.antenna.pointing
+        if isinstance(pointing, TrackPointing):
+            target = self._by_name[pointing.target].position(now)
+            if target is not None:
+                node.boresight = own.look_angle(target)
+
+    def _antenna_gain_dbi(self, node: RadioNode, own: GeoPosition, toward: GeoPosition) -> float | None:
         """`node`'s antenna gain in the direction of `toward`; None while a tracker has never had a target fix."""
         antenna = node.config.antenna
         if antenna.pointing is None:
             return antenna.gain_dbi
-        if isinstance(antenna.pointing, TrackPointing):
-            target = self._by_name[antenna.pointing.target].position(now)
-            if target is not None:              # without a fix the tracker holds its last pointing
-                node.boresight = own.look_angle(target)
         if node.boresight is None:
             return None
         return antenna.gain_toward(node.boresight, own.look_angle(toward))
@@ -318,9 +336,13 @@ class Medium:
         self.scheduler.at(tx.end, self._transmission_end, tx)
 
     def _transmission_end(self, tx: Transmission) -> None:
+        # Every channel's transmissions can interfere (adjacent-channel rejection in _reception); the set
+        # overlapping this frame is the same for every receiver.
+        overlapping = [o for history in self._history.values() for o in history
+                       if o is not tx and o.overlaps(tx.start, tx.end)]
         for receiver in self._by_channel[tx.sender.config.channel]:
             if receiver is not tx.sender:
-                self._receive(tx, receiver)
+                self._receive(tx, receiver, overlapping)
         self._after_frame(tx.sender)
 
     def _after_frame(self, node: RadioNode) -> None:
@@ -330,12 +352,12 @@ class Medium:
 
     # ---- receive side --------------------------------------------------------------------------
 
-    def _receive(self, tx: Transmission, rx: RadioNode) -> None:
+    def _receive(self, tx: Transmission, rx: RadioNode, overlapping: list[Transmission]) -> None:
         now = self.scheduler.now
-        outcome = self._reception(tx, rx, now)
+        outcome = self._reception(tx, rx, now, overlapping)
         rx.counters.rx[outcome] += 1
 
-    def _reception(self, tx: Transmission, rx: RadioNode, now: float) -> RxOutcome:
+    def _reception(self, tx: Transmission, rx: RadioNode, now: float, overlapping: list[Transmission]) -> RxOutcome:
         frame = tx.frame
         signal_dbm = self.rx_power_dbm(tx.sender, rx, now)
         if signal_dbm is None:
@@ -343,11 +365,7 @@ class Medium:
         if rx.config.width_mhz != tx.sender.config.width_mhz:
             return RxOutcome.WIDTH_MISMATCH
 
-        # Every channel's transmissions can interfere (adjacent-channel rejection below); only the
-        # receiver's own transmission makes it deaf (half duplex).
-        overlapping = [o for history in self._history.values() for o in history
-                       if o is not tx and o.overlaps(tx.start, tx.end)]
-        if any(o.sender is rx for o in overlapping):
+        if any(o.sender is rx for o in overlapping):        # its own transmission makes it deaf (half duplex)
             return RxOutcome.HALF_DUPLEX
         reason = rx.config.radio.undecodable_reason(frame.phy)
         if reason is not None:
