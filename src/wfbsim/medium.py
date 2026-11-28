@@ -14,9 +14,11 @@ from enum import Enum
 from typing import Callable
 
 from .antenna import FixedPointing, TrackPointing
+from .backhaul import Backhaul
 from .geo import GeoPosition, LookAngle
 from .phy import CW_MIN, ChannelTiming, PhyError, channel_timing, frame_airtime_s
 from .profiles import Undecodable
+from .propagation import RicianFading, path_loss_db
 from .scenario import MediumConfig, NodeConfig
 from .stations import NodeBinding
 from .stats import ChannelCounters, NodeCounters, RxOutcome, TxOutcome
@@ -24,7 +26,6 @@ from .wire import ForwarderHeader, InjectionDatagram
 
 log = logging.getLogger(__name__)
 
-_MIN_DISTANCE_M = 1.0
 _SLOT_EPSILON = 1e-6   # absorbs float error when a start falls exactly on a slot boundary
 _HISTORY_S = 0.2       # transmissions kept for overlap checks (longest wfb frame ≈ 10 ms at MCS0/10 MHz)
 
@@ -66,7 +67,10 @@ class EventScheduler:
         self._arm()
 
     def post(self, fn: Callable[..., None], *args) -> None:
-        self.at(max(self._loop.time(), self._clock), fn, *args)
+        self.post_after(0.0, fn, *args)
+
+    def post_after(self, delay_s: float, fn: Callable[..., None], *args) -> None:
+        self.at(max(self._loop.time(), self._clock) + delay_s, fn, *args)
 
     def _arm(self) -> None:
         if not self._heap:
@@ -149,6 +153,8 @@ class Medium:
         self.scheduler = scheduler
         self._rng = random.Random(seed)
         self._shadowing_rng = random.Random(seed ^ 0x5EED)
+        self._fading = RicianFading(config.fading, seed ^ 0xFAD3) if config.fading is not None else None
+        self._backhaul = Backhaul(seed ^ 0xBAC4)
         self.nodes: list[RadioNode] = []
         self._by_name: dict[str, RadioNode] = {}
         self._by_channel: dict[int, list[RadioNode]] = {}
@@ -185,10 +191,9 @@ class Medium:
         rx_gain = self._antenna_gain_dbi(receiver, b, a, now)
         if tx_gain is None or rx_gain is None:
             return None
-        distance = max(a.distance_m(b), _MIN_DISTANCE_M)
-        fspl = 20 * math.log10(distance) + 20 * math.log10(sender.config.freq_mhz) - 27.55
+        path_loss = path_loss_db(a, b, sender.config.freq_mhz, self.config.ground)
         return (sender.config.tx_power_dbm + tx_gain + rx_gain
-                - fspl - self.config.extra_path_loss_db - self._shadowing[frozenset((sender.name, receiver.name))])
+                - path_loss - self.config.extra_path_loss_db - self._shadowing[frozenset((sender.name, receiver.name))])
 
     def _antenna_gain_dbi(self, node: RadioNode, own: GeoPosition, toward: GeoPosition, now: float) -> float | None:
         """`node`'s antenna gain in the direction of `toward`; None while a tracker has never had a target fix."""
@@ -222,8 +227,12 @@ class Medium:
     # ---- transmit side -------------------------------------------------------------------------
 
     def offer(self, node: RadioNode, frame: InjectionDatagram) -> None:
-        """A station handed `frame` to `node` (called from the network; posts a medium event)."""
-        self.scheduler.post(self._enqueue, node, frame)
+        """A station handed `frame` to `node` (called from the network); it arrives after the node's backhaul."""
+        delay = self._backhaul.delay_s(node.config.backhaul)
+        if delay is None:
+            node.counters.tx[TxOutcome.DROP_BACKHAUL] += 1
+            return
+        self.scheduler.post_after(delay, self._enqueue, node, frame)
 
     def _enqueue(self, node: RadioNode, frame: InjectionDatagram) -> None:
         if len(node.queue) >= self.config.queue_frames:
@@ -334,7 +343,10 @@ class Medium:
         if rx.config.width_mhz != tx.sender.config.width_mhz:
             return RxOutcome.WIDTH_MISMATCH
 
-        overlapping = [o for o in self._history[rx.config.channel] if o is not tx and o.overlaps(tx.start, tx.end)]
+        # Every channel's transmissions can interfere (adjacent-channel rejection below); only the
+        # receiver's own transmission makes it deaf (half duplex).
+        overlapping = [o for history in self._history.values() for o in history
+                       if o is not tx and o.overlaps(tx.start, tx.end)]
         if any(o.sender is rx for o in overlapping):
             return RxOutcome.HALF_DUPLEX
         reason = rx.config.radio.undecodable_reason(frame.phy)
@@ -345,13 +357,19 @@ class Medium:
         noise_dbm = profile.noise_dbm(rx.config.width_mhz)
         noise_mw = 10 ** (noise_dbm / 10)
         interference_mw = 0.0
+        acr = self.config.adjacent_channel_rejection
         for other in overlapping:
             power = self.rx_power_dbm(other.sender, rx, now)
             if power is not None:
+                power -= acr.rejection_db(other.sender.config.freq_mhz, other.sender.config.width_mhz,
+                                          rx.config.freq_mhz, rx.config.width_mhz)
                 interference_mw += 10 ** (power / 10)
 
         jitter = self.config.rssi_jitter_db
-        rssi = [signal_dbm + (self._rng.gauss(0.0, jitter) if jitter > 0 else 0.0) for _ in range(profile.rx_chains)]
+        rssi = [signal_dbm
+                + (self._fading.gain_db(tx.sender.name, rx.name, chain, now) if self._fading is not None else 0.0)
+                + (self._rng.gauss(0.0, jitter) if jitter > 0 else 0.0)
+                for chain in range(profile.rx_chains)]
         signal_mw = sum(10 ** (r / 10) for r in rssi)               # maximal-ratio combining
         sinr_db = 10 * math.log10(signal_mw / (noise_mw + interference_mw))
         snr_db = 10 * math.log10(signal_mw / noise_mw)
@@ -371,5 +389,8 @@ class Medium:
             mcs_index=frame.phy.mcs_index,
             bandwidth_mhz=frame.phy.bandwidth_mhz,
         )
-        rx.forward(header.pack() + frame.payload, aggregators)
+        delay = self._backhaul.delay_s(rx.config.backhaul)
+        if delay is None:
+            return RxOutcome.LOST_BACKHAUL
+        self.scheduler.at(now + delay, rx.forward, header.pack() + frame.payload, aggregators)
         return RxOutcome.DELIVERED

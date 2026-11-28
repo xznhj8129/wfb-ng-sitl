@@ -89,14 +89,25 @@ datagrams at the corresponding wall-clock moments (scheduler jitter ≈ 1 ms).
 
 ### 3.1 Signal
 
-For transmitter *t* and receiver *r* on the same channel:
+For transmitter *t* and receiver *r*:
 
 ```
-P_rx = P_tx(t) + G_t(→r) + G_r(→t) − FSPL(d, f) − L_extra − S(t,r)
+P_rx = P_tx(t) + G_t(→r) + G_r(→t) − PL(t, r) − L_extra − S(t,r)
 FSPL = 20·log10(d_m) + 20·log10(f_MHz) − 27.55      (d clamped to ≥ 1 m)
 ```
 
 * `d` is the 3-D distance between the node positions at evaluation time.
+* `PL` is `FSPL` without `medium.ground`. With it, `PL` is the two-ray model over a flat ground plane
+  at `ground.alt_m` (no terrain, no earth curvature): antenna heights `h = max(alt − ground.alt_m, 0.1 m)`,
+  horizontal separation `D = sqrt(d² − (h_t − h_r)²)`, reflected path `d_r = sqrt(D² + (h_t + h_r)²)`,
+  grazing angle `ψ = atan((h_t + h_r) / D)`, and
+  `PL = FSPL(d) − 20·log10(max(|1 + ρ·Γ(ψ)·(d / d_r)·e^(−j·2π(d_r − d)/λ)|, 10⁻³))`.
+  `Γ` is the Fresnel reflection coefficient of a lossless ground with relative permittivity `ε`
+  (`ground.relative_permittivity`) for the antennas' polarization (`ground.polarization`):
+  vertical `(ε·sinψ − √(ε − cos²ψ)) / (ε·sinψ + √(ε − cos²ψ))`, horizontal
+  `(sinψ − √(ε − cos²ψ)) / (sinψ + √(ε − cos²ψ))`. `ρ = exp(−8·(π·σ_h·sinψ / λ)²)` is the Ament
+  roughness factor for a surface height spread `σ_h` (`ground.roughness_m`). Both rays use the antenna
+  gains toward the direct path.
 * `G_x(→y)` is node x's antenna gain in the direction of node y. An antenna without beamwidths is
   isotropic: its peak gain in every direction. With beamwidths, the direction is taken as azimuth
   (clockwise from true north) and elevation (above the local horizontal) in x's local
@@ -111,10 +122,19 @@ FSPL = 20·log10(d_m) + 20·log10(f_MHz) − 27.55      (d clamped to ≥ 1 m)
 * `L_extra` is a scenario-wide extra path loss (dB), default 0.
 * `S(t,r)` is optional static log-normal shadowing per node pair (σ from the scenario, default 0),
   drawn once per pair from the scenario seed.
-* Per receive chain the reported RSSI is `P_rx + N(0, rssi_jitter_db)`, drawn per frame.
+* Per receive chain the reported RSSI is `P_rx + F_i + N(0, rssi_jitter_db)`, the jitter drawn per frame.
+  `F_i` is 0 dB without `medium.fading`. With it, `F_i = 10·log10|h_i|²` is Rician small-scale fading,
+  independent per (transmitter, receiver, chain): `h = √(K/(K+1)) + √(1/(K+1))·g`, `K` from
+  `fading.k_factor_db`, `g` a unit complex Gaussian that evolves between evaluations of that link as
+  `g ← ρ·g + √(1 − ρ²)·w` with `ρ = exp(−Δt / fading.coherence_ms)` (mean power gain 1).
 * Noise per chain is the profile noise floor + 10·log10(bandwidth/20 MHz).
+* Carrier sense (§3.3) uses `P_rx` without fading, on the node's own channel only.
 
-Nodes on different channels do not interact (no adjacent-channel model).
+A transmission on another channel reaches a receiver attenuated by the adjacent-channel rejection
+`ACR`: with the centre-frequency separation `Δf` and `B = (w_t + w_r) / 2`, `ACR = 0` when
+`Δf < B` (the spectra overlap), `adjacent_db` when `B ≤ Δf < 2B`, `alternate_db` when
+`2B ≤ Δf < 3B`, `beyond_db` otherwise (defaults 16 / 32 / 50 dB; 16 and 32 dB are the 802.11 OFDM
+minimum adjacent and alternate channel rejection). It only interferes; it is never decoded.
 
 ### 3.2 Reception
 
@@ -124,10 +144,12 @@ A transmission is evaluated for each receiver at its end time:
 2. **Decodability:** the receiver's profile must support the frame's PHY: LDPC, VHT, bandwidth,
    MCS and spatial streams (e.g. an AR9280 cannot decode LDPC or VHT). Otherwise: undecodable.
 3. **SINR:** per chain `SNR_i = RSSI_i − N`; chains combine by maximal-ratio (linear sum).
-   Interference is the sum of the mean received power of every other transmission overlapping
-   it in time at that receiver, added to the noise.
+   Interference is the sum of the mean received power (no fading) of every other transmission
+   overlapping it in time at that receiver, on any channel, each reduced by its `ACR`, added to the
+   noise.
 4. **Packet error:** with `req` = the profile's sensitivity for that MCS minus its noise floor
-   (sensitivity defined as 10 % PER at `sensitivity_ref_bytes`), a logistic waterfall of width `w`
+   (sensitivity defined as 10 % PER at `sensitivity_ref_bytes`), lowered by the profile's
+   `ldpc_gain_db` when the frame uses LDPC, a logistic waterfall of width `w`
    whose position depends on the frame length:
    `p_req = 1 − 0.9^(bytes / sensitivity_ref_bytes)` (the PER at `req` under independent bit
    errors), `PER = 1 / (1 + exp((SINR − req) / w + ln((1 − p_req) / p_req)))`. Length moves the curve
@@ -137,7 +159,7 @@ A transmission is evaluated for each receiver at its end time:
    A loss is attributed to **collision** when the same frame would have succeeded without
    interference, otherwise to **signal**.
 
-STBC transmit diversity gain and multipath fading are not modelled.
+STBC transmit diversity gain is not modelled.
 
 ### 3.3 Airtime and access (CSMA/CA, per node)
 
@@ -167,6 +189,23 @@ access overhead ≈ 1.04 ms, i.e. ≈ 960 frames/s for a saturated channel; the 
 A node whose position source has no current fix neither transmits (frames dropped, counted) nor
 receives. A tracking antenna whose target has never had a fix has no pointing: until then its node's
 links are evaluated as unknown position (nothing it sends is received, it receives nothing).
+
+### 3.5 Backhaul
+
+Each node reaches its station over a backhaul: the network between a tower and the ground station.
+Both directions cross it: datagrams the station sends the node to transmit, and datagrams the node
+forwards to the station's aggregators. Each datagram is delayed by `latency + jitter·|N(0, 1)|`
+(independently, so jitter can reorder) or lost with probability `loss`. A node sets
+`backhaul: {preset: <name>}` or `backhaul: {latency_ms, jitter_ms, loss}`; the default is `lan`.
+Presets (one-way, rough typical figures to calibrate, like the radio profiles):
+
+| Preset | latency | jitter | loss |
+|---|---|---|---|
+| `lan` | 0.2 ms | 0.1 ms | 0 |
+| `cable` | 10 ms | 3 ms | 0.1 % |
+| `5g` | 12 ms | 5 ms | 0.2 % |
+| `lte` | 35 ms | 15 ms | 0.5 % |
+| `starlink` | 30 ms | 10 ms | 1 % |
 
 ## 4. Stations
 
@@ -205,9 +244,10 @@ MAVLink, UDP peers) must be distinct, as on any single host. wfb-ng's IP tunnel 
 ## 6. Observability
 
 Per node, per reporting interval and cumulative: frames queued, transmitted, dropped (queue full,
-no position, PHY not fitting the channel), received and forwarded, decoded but ignored (no stream of
+no position, PHY not fitting the channel, lost on the backhaul), received and forwarded, decoded but
+ignored (no stream of
 that station uses the channel_id), and receive losses by cause (half duplex, width mismatch,
-undecodable by reason, signal, collision). Per channel: frames, **busy fraction** (time carrying at
+undecodable by reason, signal, collision, backhaul). Per channel: frames, **busy fraction** (time carrying at
 least one transmission, ≤ 100 %) and **overlapped airtime** (share of summed frame airtime spent
 overlapping another frame, i.e. collisions). Written as a periodic log line and as JSON lines to
 `<run_dir>/stats.jsonl` (`"kind": "interval"` and a final `"kind": "total"`).
@@ -229,6 +269,9 @@ YAML; unknown keys are errors. Paths are relative to the scenario file.
 | `medium.shadowing_sigma_db` | 0 | static log-normal shadowing per node pair |
 | `medium.rssi_jitter_db` | 1.0 | per-frame, per-chain RSSI spread |
 | `medium.queue_frames` | 64 | transmit queue per node |
+| `medium.ground` | unset | `{alt_m, relative_permittivity: 15, polarization: vertical\|horizontal, roughness_m: 0}`: two-ray path loss over flat ground (§3.1); unset = free space |
+| `medium.adjacent_channel_rejection_db` | `{adjacent: 16, alternate: 32, beyond: 50}` | rejection of transmissions on other channels (§3.1) |
+| `medium.fading` | unset | `{k_factor_db, coherence_ms}`: Rician fading per chain (§3.1); unset = none |
 | `nodes[].name` | required | unique |
 | `nodes[].radio` | required | radio profile name |
 | `nodes[].channel` | required | IEEE 802.11 channel number (2.4 / 5 GHz) |
@@ -239,7 +282,8 @@ YAML; unknown keys are errors. Paths are relative to the scenario file.
 | `nodes[].antenna.pointing` | required with `beamwidth_deg` | `{azimuth_deg, elevation_deg: 0}` (azimuth only with a horizontal beamwidth), or `{track: <node>}` for an ideal tracker |
 | `nodes[].tx_power_dbm` | profile value | |
 | `nodes[].tx` | true | false = receive-only (`wifi_txpower: 'off'` for that cluster node) |
-| `nodes[].position` | required | exactly one of `static: {lat, lon, alt_m}`, `waypoints: {end: hold\|loop, points: [{t_s, lat, lon, alt_m}, …]}`, `mpfc: {host: 127.0.0.1, port: 1883, topic, stale_after_s: 3}` |
+| `nodes[].backhaul` | `{preset: lan}` | `{preset: lan\|cable\|5g\|lte\|starlink}` or `{latency_ms, jitter_ms, loss}` (§3.5) |
+| `nodes[].position` | required | exactly one of `static: {lat, lon, alt_m}`, `waypoints: {end: hold\|loop, points: [{t_s, lat, lon, alt_m}, …]}`, `mpfc: {host: 127.0.0.1, port: 1883, topic, stale_after_s: 3}`, `px4_sih: {port, stale_after_s: 3}` (PX4 SIH SITL's HIL_STATE_QUATERNION, sent to UDP 127.0.0.1:19410 + instance) |
 | `stations[].name` | required | unique |
 | `stations[].config` | required | the user's wfb-ng config file |
 | `stations[].profiles` | required | profiles to run |
@@ -248,8 +292,9 @@ YAML; unknown keys are errors. Paths are relative to the scenario file.
 
 ## 8. Not covered
 
-RF reality (multipath, fading, terrain, earth bulge and Fresnel-zone obstruction — every path is line
-of sight — measured antenna patterns, adjacent-channel and external interference), tracker slew and
+RF reality beyond §3.1 (terrain, earth bulge and Fresnel-zone obstruction — every path is line of
+sight over flat ground — speed-dependent fading, measured antenna patterns, external interference and
+noise above the receivers' own floor, carrier sense triggered by adjacent channels), tracker slew and
 lag, driver and hardware behaviour (whether a given chip honours carrier sense when injecting,
 rfkill, USB hot-plug, node RAM/CPU limits), and sub-millisecond timing. Those remain bench and field
 work.

@@ -22,6 +22,8 @@ from .phy import CW_MIN, channel_timing, frame_airtime_s
 from .positions import StaticPosition
 from .profiles import load_profiles
 from .radiotap import PhyMode, PhyParams
+from .propagation import DEFAULT_ADJACENT_DB, DEFAULT_ALTERNATE_DB, DEFAULT_BEYOND_DB, AdjacentChannelRejection
+from .backhaul import DEFAULT_PRESET, PRESETS
 from .scenario import MediumConfig, NodeConfig
 from .stations import NodeBinding
 from .wire import IEEE80211_HEADER_BYTES, ChannelId, InjectionDatagram
@@ -94,12 +96,17 @@ def run_calibration(nodes: int, seconds: float, seed: int = 1) -> CalibrationRes
     loop = _VirtualLoop()
     errors: list[BaseException] = []
     scheduler = EventScheduler(loop, on_error=errors.append)   # type: ignore[arg-type]
-    medium = Medium(MediumConfig(None, 0.0, 0.0, 0.0, 64), scheduler, seed)
+    medium = Medium(MediumConfig(carrier_sense_dbm=None, extra_path_loss_db=0.0, shadowing_sigma_db=0.0,
+                                 rssi_jitter_db=0.0, queue_frames=64, ground=None,
+                                 adjacent_channel_rejection=AdjacentChannelRejection(
+                                     DEFAULT_ADJACENT_DB, DEFAULT_ALTERNATE_DB, DEFAULT_BEYOND_DB),
+                                 fading=None), scheduler, seed)
     profile = load_profiles(None, "calibrate")["rtl8812eu"]
     radios = []
     for i in range(nodes):
         config = NodeConfig(name=f"n{i}", radio=profile, channel=165, freq_mhz=5825, width_mhz=20,
                             antenna=_ANTENNA, tx_power_dbm=profile.tx_power_dbm, tx_enabled=True,
+                            backhaul=PRESETS[DEFAULT_PRESET],
                             position=StaticPosition(GeoPosition(36.530440 + i * _SPACING_DEG, -83.216383, 430.0)))
         address = f"127.0.1.{i + 1}"
         radio = RadioNode(config, address, NodeBinding(address, ()), forward=lambda datagram, destinations: None)

@@ -19,6 +19,7 @@ class TxOutcome(Enum):
     DROP_QUEUE_FULL = "drop_queue_full"
     DROP_NO_POSITION = "drop_no_position"
     DROP_PHY = "drop_phy"                  # frame PHY does not fit the node's channel
+    DROP_BACKHAUL = "drop_backhaul"        # lost between the station and the node (§3.5)
 
 
 class RxOutcome(Enum):
@@ -34,6 +35,7 @@ class RxOutcome(Enum):
     UNDECODABLE_BANDWIDTH = "undecodable_bandwidth"
     UNDECODABLE_STREAMS = "undecodable_streams"
     UNDECODABLE_MCS = "undecodable_mcs"
+    LOST_BACKHAUL = "lost_backhaul"        # decoded, lost between the node and the station (§3.5)
 
 
 @dataclass

@@ -1,4 +1,4 @@
-"""Where a simulated node is: fixed, a scripted track, or live from an MPFC bus."""
+"""Where a simulated node is: fixed, a scripted track, live from an MPFC bus, or from a PX4 SIH SITL instance."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from enum import Enum
 from typing import Any, Callable, Mapping
 
 import paho.mqtt.client as mqtt
+from pymavlink import mavutil
 
 from .config_reader import ConfigError, ConfigReader
 from .geo import GeoPosition
@@ -22,6 +23,7 @@ class PositionKind(Enum):
     STATIC = "static"
     WAYPOINTS = "waypoints"
     MPFC = "mpfc"
+    PX4_SIH = "px4_sih"
 
 
 class TrackEnd(Enum):
@@ -148,6 +150,51 @@ class MpfcBusPosition(PositionSource):
         return latest[1]
 
 
+class Px4SihPosition(PositionSource):
+    """Follows a PX4 SIH SITL instance: SIH sends its true state as MAVLink HIL_STATE_QUATERNION to UDP
+    127.0.0.1:19410 + instance (lat/lon in 1e-7 degrees, alt in mm above MSL)."""
+
+    def __init__(self, port: int, stale_after_s: float, clock: Callable[[], float]) -> None:
+        self.port = port
+        self.stale_after_s = stale_after_s
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._latest: tuple[float, GeoPosition] | None = None
+        self._running = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._conn: Any = None
+
+    def start(self, t0: float) -> None:
+        self._conn = mavutil.mavlink_connection(f"udpin:127.0.0.1:{self.port}")
+        self._running.set()
+        self._thread = threading.Thread(target=self._receive, name=f"px4-sih-{self.port}", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._running.clear()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+        if self._conn is not None:
+            self._conn.close()
+
+    def _receive(self) -> None:
+        hil_state = mavutil.mavlink.MAVLINK_MSG_ID_HIL_STATE_QUATERNION
+        while self._running.is_set():
+            msg = self._conn.recv_match(blocking=True, timeout=0.5)
+            if msg is None or msg.get_msgId() != hil_state:
+                continue
+            fix = GeoPosition(msg.lat / 1e7, msg.lon / 1e7, msg.alt / 1000.0)
+            with self._lock:
+                self._latest = (self._clock(), fix)
+
+    def position(self, now: float) -> GeoPosition | None:
+        with self._lock:
+            latest = self._latest
+        if latest is None or now - latest[0] > self.stale_after_s:
+            return None
+        return latest[1]
+
+
 def _geo(r: ConfigReader) -> GeoPosition:
     pos = GeoPosition(r.float("lat"), r.float("lon"), r.float("alt_m"))
     r.done()
@@ -186,10 +233,17 @@ def _mpfc(r: ConfigReader, clock: Callable[[], float]) -> PositionSource:
     return source
 
 
+def _px4_sih(r: ConfigReader, clock: Callable[[], float]) -> PositionSource:
+    source = Px4SihPosition(port=r.int("port"), stale_after_s=r.float("stale_after_s", 3.0), clock=clock)
+    r.done()
+    return source
+
+
 _LOADERS: dict[PositionKind, Callable[[ConfigReader, Callable[[], float]], PositionSource]] = {
     PositionKind.STATIC: _static,
     PositionKind.WAYPOINTS: _waypoints,
     PositionKind.MPFC: _mpfc,
+    PositionKind.PX4_SIH: _px4_sih,
 }
 
 

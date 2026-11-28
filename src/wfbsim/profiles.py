@@ -41,6 +41,7 @@ class RadioProfile:
     sensitivity_ref_bytes: int
     stream_penalty_db: float
     per_width_db: float
+    ldpc_gain_db: float        # lower required SNR for LDPC-coded frames
 
     def undecodable_reason(self, phy: PhyParams) -> Undecodable | None:
         if phy.ldpc and not self.ldpc_rx:
@@ -62,7 +63,8 @@ class RadioProfile:
         """SNR at the SENSITIVITY_PER point for sensitivity_ref_bytes (bandwidth-independent: noise
         scales with width)."""
         return (self.sensitivity_dbm[phy.rate_mcs] - self.noise_floor_dbm
-                + self.stream_penalty_db * (phy.nss - 1))
+                + self.stream_penalty_db * (phy.nss - 1)
+                - (self.ldpc_gain_db if phy.ldpc else 0.0))
 
     def packet_error_rate(self, sinr_db: float, phy: PhyParams, mpdu_bytes: int) -> float:
         """Logistic waterfall in dB. Frame length shifts the curve instead of reshaping it: at the
@@ -92,6 +94,7 @@ def _profile_from_mapping(name: str, data: Mapping[str, Any], where: str) -> Rad
         sensitivity_ref_bytes=r.int("sensitivity_ref_bytes"),
         stream_penalty_db=r.float("stream_penalty_db"),
         per_width_db=r.float("per_width_db"),
+        ldpc_gain_db=r.float("ldpc_gain_db"),
     )
     r.done()
     if not 1 <= profile.rx_chains <= 4:

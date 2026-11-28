@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     "pyyaml>=6",
     "paho-mqtt>=2",
+    "pymavlink>=2.4",
 ]
 
 [project.scripts]

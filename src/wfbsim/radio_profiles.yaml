@@ -3,6 +3,7 @@
 # sensitivity_dbm: receive level at 10 % PER for `sensitivity_ref_bytes`-byte frames, per MCS of ONE
 # spatial stream, 20 MHz (index = MCS 0..9). Each additional spatial stream costs `stream_penalty_db`.
 # noise_floor_dbm is for 20 MHz; wider/narrower channels scale it by 10*log10(width/20).
+# ldpc_gain_db lowers the required SNR of LDPC-coded frames (0 for radios that cannot decode LDPC).
 #
 # These numbers are APPROXIMATIONS (typical 802.11n/ac receiver figures), not measurements or
 # verified datasheet values. Calibrate them with a walk test: received signal and loss against
@@ -21,6 +22,7 @@ ar9280_rocket_m5:
   sensitivity_ref_bytes: 1000
   stream_penalty_db: 3.0
   per_width_db: 1.0
+  ldpc_gain_db: 0.0    # cannot decode LDPC
 
 rtl8812eu:
   description: RTL8812EU module (e.g. LB-LINK BL-M8812EU2), 802.11ac, 2 chains.
@@ -35,6 +37,7 @@ rtl8812eu:
   sensitivity_ref_bytes: 1000
   stream_penalty_db: 3.0
   per_width_db: 1.0
+  ldpc_gain_db: 1.5    # typical 802.11n/ac LDPC gain over BCC
 
 rtl8812au:
   description: RTL8812AU adapter (e.g. AC56, AWUS036ACH), 802.11ac, 2 chains.
@@ -49,3 +52,19 @@ rtl8812au:
   sensitivity_ref_bytes: 1000
   stream_penalty_db: 3.0
   per_width_db: 1.0
+  ldpc_gain_db: 1.5    # typical 802.11n/ac LDPC gain over BCC
+
+ar9271:
+  description: Atheros AR9271 USB adapter (e.g. TL-WN722N v1), 802.11n 2.4 GHz only, 1 chain. Cannot decode LDPC or VHT.
+  rx_chains: 1
+  max_nss: 1
+  max_bandwidth_mhz: 40
+  ldpc_rx: false
+  vht_rx: false
+  tx_power_dbm: 20            # typical adapter rating, not measured
+  noise_floor_dbm: -95        # thermal-limited; real 2.4 GHz noise is usually higher (busy band)
+  sensitivity_dbm: [-91, -89, -87, -84, -81, -77, -75, -73]
+  sensitivity_ref_bytes: 1000
+  stream_penalty_db: 3.0
+  per_width_db: 1.0
+  ldpc_gain_db: 0.0    # cannot decode LDPC
